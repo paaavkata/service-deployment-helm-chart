@@ -1,13 +1,93 @@
 # service-deployment-helm-chart
-Helm chart that will be used as a template for all services that run in K8S.
+
+Parent Helm chart for every service that runs in Kubernetes. A service chart depends on it under the
+alias `parent` and sets values under `parent:` in its `helm/values.yaml`; the Argo CD Application in
+`infra/infra-gitops/bootstrap/applications/services/` overrides per environment in `valuesObject`.
+Published by `infra/infra-gitops/argo-workflows/ci/chart-ci.yaml` from `main`; do not push by hand.
 
 **Current chart version: 1.7.2** (`chart/Chart.yaml`). Every service chart should pin the parent
 at 1.7.2 in its `helm/Chart.yaml` (the pin sweep of platform-architecture-improvements-8).
 
-Environment variables: set them with the `parent.env` and `parent.secretEnv` maps
-(`secretEnv` entries are `{secretName, secretKey, optional}`); see 1.7.0 to 1.7.2 below. The
-`envVars` / `secretEnvVars` lists are legacy: they still render first, and an entry is skipped when
-`env` or `secretEnv` has the same name.
+## Environment variables
+
+Set them with the `parent.env` and `parent.secretEnv` maps:
+
+```yaml
+parent:
+  env:
+    LOG_LEVEL: info                                     # NAME: value
+  secretEnv:
+    DB_URI: {secretName: usage-service-db, secretKey: uri}
+    OPTIONAL_KEY: {secretName: my-secret, secretKey: key, optional: true}   # Secret key may be absent
+```
+
+Helm merges maps key by key across the chart defaults, the service's `helm/values.yaml` and the
+Application's `valuesObject`. An Application sets only the keys that differ; a key set to `null`
+removes it.
+
+**Trap: never write `env: []` or `secretEnv: []` in an Application.** An empty list replaces the
+whole chart map, so the pod starts with only the chart-rendered variables (2026-11-09: five dev
+services ran with 11-14 variables instead of 28-45). Use `{}` or omit the key. Check:
+`grep -n "env: \[\]\|secretEnv: \[\]" infra/infra-gitops/bootstrap/applications/services/*.yaml`
+must print nothing. See `.claude/COMMON_MISTAKES.md` and `infra/infra-gitops/README.md`
+"Environment variables".
+
+The `envVars` / `secretEnvVars` lists are legacy: they still render first, a list in a later layer
+replaces the whole list, and an entry is skipped when `env` or `secretEnv` has the same name.
+`service-ci` fails the dev bump when an Application list override drops a chart entry
+(`infra/infra-gitops/scripts/check-envvars-override.sh`).
+
+The chart always renders `APP_PORT`, `METRICS_PORT`, `HOST`, `ENV` and, with `ingress.enabled`,
+`SWAGGER_BASE_PATH` and `SWAGGER_SCHEMES`.
+
+## Values reference
+
+Defaults are in `chart/values.yaml`. One line per key, from the template that reads it.
+
+| Key | Default | Effect |
+|---|---|---|
+| `environment` | `dev` | `ENV` variable, `services-<environment>` PriorityClass, `SWAGGER_SCHEMES` (https for dev and staging) |
+| `host` | `file-convert.online` | `HOST` variable and the primary IngressRoute host |
+| `enableServiceLinks` | `false` | pod `enableServiceLinks` (no Docker-link env vars per Service) |
+| `image.registry`, `.app`, `.service`, `.tag` | internal Zot, `platform`, `example-service`, `latest` | image reference |
+| `image.digest` | `""` | when set, the image renders as `<tag>@<digest>` (service-ci records it) |
+| `image.pullPolicy` | `Always` | container `imagePullPolicy` |
+| `image.pullSecret` | `""` | name of an `imagePullSecrets` entry when set |
+| `serviceAccount.create` | `false` | renders a ServiceAccount named after the release and uses it |
+| `serviceAccount.namespace` | `""` | namespace of that ServiceAccount (release namespace when empty) |
+| `serviceAccountName` | `""` | use an existing ServiceAccount; wins over `serviceAccount.create` |
+| `container.port` | `8080` | `http` container port and `APP_PORT` |
+| `container.metricsPort` | `9090` | `metrics` container and Service port, `METRICS_PORT`; never routed by the ingress |
+| `container.host` | `127.0.0.1` | not read by any template |
+| `service.port`, `service.type` | `80`, `ClusterIP` | Service port for `http` and Service type; the IngressRoute targets `service.port` |
+| `deployment.replicas` | `2` | Deployment replicas (omitted when `autoscaling.enabled`) |
+| `priorityClassName` | `auto` | see 1.5.0 below |
+| `ingress.enabled` | `true` | renders the Traefik IngressRoute and the `SWAGGER_*` variables |
+| `ingress.path` | `/api/example` | `PathPrefix` of the route and `SWAGGER_BASE_PATH` |
+| `ingress.stripPrefix` | `true` | renders a StripPrefix Middleware for `ingress.path` and adds it to the route |
+| `ingress.mainHostRecord` | `true` | renders the route on `host`; `false` leaves only `extraHosts` |
+| `ingress.gatewayPluginEnabled` | `false` | adds the `traefik-gateway-plugin` Middleware (authentication and authorization) to every route |
+| `ingress.gatewayPluginNamespace` | `""` | namespace of that Middleware (route namespace when empty) |
+| `ingress.extraHosts` | `[]` | see 1.6.0 below |
+| `probes.*` | enabled, port `metrics`, `/startupz` `/livez` `/readyz` | startup, liveness and readiness probes (see 1.3.0) |
+| `terminationGracePeriodSeconds` | `30` | pod grace period |
+| `lifecycle.preStopMode` | `none` | `nativeSleep` renders a binary-free `sleep` preStop (Kubernetes 1.30 or later) |
+| `lifecycle.preStopSleepSeconds` | `5` | seconds of that sleep |
+| `securityContext.*` | enabled, uid/gid 10001, read-only root, no privilege escalation, drop ALL, RuntimeDefault seccomp | pod and container security context (see 1.3.0) |
+| `writableTmp` | `true` | emptyDir at `/tmp` when the security context and `readOnlyRootFilesystem` are on |
+| `resources.requests`, `resources.limits.memory` | 25m / 64Mi, 128Mi | requests and a memory limit; no CPU limit on purpose |
+| `podDisruptionBudget.*` | `auto`, `minAvailable: 1` | see 1.4.0 below |
+| `autoscaling.*` | off, 2 to 5, CPU 75 %, memory 80 % | HorizontalPodAutoscaler |
+| `tolerations` | 60 s unreachable/not-ready pair | see 1.4.0 below |
+| `topologySpread.*` | `auto`, hostname, `maxSkew: 1`, `ScheduleAnyway` | see 1.4.0 below |
+| `serviceMonitor.*` | off, 30s, `/metrics` | Prometheus Operator ServiceMonitor on the `metrics` port; `labels` must match the Prometheus selector |
+| `env`, `secretEnv` | `{}` | environment maps (see above) |
+| `envVars`, `secretEnvVars` | `[]` | legacy environment lists (see above) |
+| `appId` | `""` | `app_id` label on the pod and Service for platform attribution; release name when empty |
+
+Keys read by the templates but not declared in `values.yaml`: `volumes` and `volumeMounts`
+(appended to the pod volumes and container mounts) and `ingress.subdomains` (one extra route per
+entry on `<entry>.<host>`, path `/`).
 
 ## Version 1.7.2 — env list entry superseded by `secretEnv`
 
@@ -57,33 +137,6 @@ promote-to-prod record the pushed manifest digest in the Application.
 Checks: `chart/tests/env-merge.sh` (merge, list+map, secret merge, ordering, null removal,
 digest) and `chart/tests/render-cases.sh`.
 
-## Version 1.1.0 — Kubernetes hardening
-
-> **SUPERSEDED as of 1.3.0.** The table below documents the historical 1.1.0 behavior
-> (hardening opt-in, defaults `false`). As of 1.3.0, `probes.enabled` and
-> `securityContext.enabled` default to **`true`** in `chart/values.yaml` — see the
-> "Version 1.3.0" section below. Kept here for history; do not read this table as current.
-
-All hardening is **gated behind values flags, default OFF**, so bumping 1.0.0 → 1.1.0
-with unchanged values is a near no-op. The only always-on changes: both container
-ports (`http` + `metrics`) render regardless of `ingress.enabled`, and `APP_PORT` /
-`METRICS_PORT` env are injected for `go-server`.
-
-| Flag | Default | Effect when true |
-|---|---|---|
-| `probes.enabled` | `false` | startup/liveness/readiness probes on the `metrics` port (9090) |
-| `securityContext.enabled` | `false` | non-root, ro-rootfs, drop ALL caps, seccomp RuntimeDefault; `/tmp` emptyDir |
-| `podDisruptionBudget.enabled` | `false` | PDB with `minAvailable` (use with `replicas >= 2`) |
-| `autoscaling.enabled` | `false` | HPA on CPU+memory; Deployment omits `replicas` |
-| `topologySpread.enabled` | `false` | spread replicas across `topologyKey` |
-| `serviceMonitor.enabled` | `false` | Prometheus Operator ServiceMonitor scraping `metrics` |
-
-Other defaults: `deployment.replicas: 2`; `resources` sets CPU+memory **requests** and a
-**memory limit only** (no CPU limit, anti-throttle); `terminationGracePeriodSeconds: 30`;
-`lifecycle.preStopMode: none` (drain in-process via go-server; use `nativeSleep` on k8s ≥1.30).
-Migrate a service by setting `probes.enabled`, `securityContext.enabled`, `serviceMonitor.enabled: true`
-in its `helm/values.yaml` under `parent:` (see `K8S_HARDENING_PLAN/03-per-service-plans.md`).
-
 ## Version 1.6.0 — `ingress.extraHosts`
 
 `ingress.extraHosts: []` lists additional application hosts a service answers on. Each
@@ -132,22 +185,3 @@ services serve the go-server health endpoints on `metrics`; the cluster
 enforces PodSecurity). Opt out per-service only if genuinely incompatible.
 Also: default `image.registry` is the internal zot registry (ECR retired).
 Published by chart-ci from this repo's main branch — do not push manually.
-
-## `envVars` / `secretEnvVars` are lists — Argo CD overrides REPLACE, not merge
-
-(Historical, before 1.7.0; the maps above replace this.) `envVars` and `secretEnvVars` in `chart/values.yaml` are plain YAML **lists** of
-`{name, value|valueFrom}` / `{name, secretName, secretKey}` entries, rendered by a
-straight `{{- range $env := .Values.envVars }}` loop in `chart/templates/deployment.yaml`
-(no per-name keying, no merge logic). Helm has no concept of merging two lists by a `name`
-field — when a service's Argo CD Application (`<svc>-dev.yaml` / `-prod.yaml` in infra-gitops) sets
-`helm.valuesObject.parent.envVars` to override even one entry, it **replaces the entire
-list wholesale**; every chart-level `helm/values.yaml` entry not repeated there is silently
-dropped from the running pod. This is a live footgun, not a theoretical one: as of this
-writing, `job-status-service/helm/values.yaml` declares 8 `envVars` (including
-`KUBERNETES_NAMESPACE` and `HTTP_PORT`) but the `job-status-service-dev` Application
-overrides `parent.envVars` with only 6 entries — `KUBERNETES_NAMESPACE` and `HTTP_PORT` never
-reach the pod. `conversion-status-service` shows the same pattern (11 chart-level entries vs.
-6 in its dev Application override). **Anyone editing a service's `envVars` or
-`secretEnvVars` in `helm/values.yaml` must also check whether the matching
-Application in infra-gitops overrides that same array, and if so, copy the full intended list
-into the override rather than adding only the new/changed entry.**
