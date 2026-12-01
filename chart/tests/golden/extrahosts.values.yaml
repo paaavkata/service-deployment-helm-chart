@@ -1,0 +1,9 @@
+environment: prod
+host: file-convert.online
+ingress:
+  path: /api/payment
+  stripPrefix: true
+  gatewayPluginEnabled: true
+  gatewayPluginNamespace: platform-prod
+  extraHosts:
+    - scantinel.ai

@@ -1,72 +1,92 @@
+{{- /*
+  Routes are grouped by entry point set (Traefik sets entryPoints per IngressRoute).
+  The group that matches the product-host entry points keeps the name <release>;
+  every other group is named <release>-<entryPoints joined by "-">.
+  Chain order on a route: extra middlewares, gateway plugin, strip prefix.
+*/ -}}
 {{- if .Values.ingress.enabled }}
+{{- $ing := .Values.ingress }}
+{{- $rel := .Release.Name }}
+{{- $port := .Values.service.port }}
+{{- $pluginNs := default (printf "platform-%s" .Values.environment) $ing.gatewayPluginNamespace }}
+{{- $pluginOn := and $ing.gatewayPluginEnabled (hasPrefix "/api/" $ing.path) }}
+{{- $prodEps := $ing.entryPoints }}
+{{- if not $ing.public }}{{- $prodEps = without $prodEps "web" }}{{- end }}
+{{- $prodKey := join "-" $prodEps }}
+{{- $groups := dict }}
+{{- $epsOf := dict }}
+{{- $hosts := list }}
+{{- if $ing.mainHostRecord }}{{- $hosts = append $hosts .Values.host }}{{- end }}
+{{- $hosts = concat $hosts $ing.extraHosts }}
+
+{{- /* product hosts */}}
+{{- if $prodEps }}
+{{- range $h := $hosts }}
+{{- $chain := include "svc.chain" (dict "extra" (list) "plugin" $pluginOn "pluginName" $ing.gatewayPluginName "pluginNs" $pluginNs "strip" $ing.stripPrefix "rel" $rel) | fromJsonArray }}
+{{- $r := include "svc.route" (dict "match" (printf "Host(`%s`) && PathPrefix(`%s`)" $h $ing.path) "mws" $chain "svcKind" true "rel" $rel "port" $port) }}
+{{- $_ := set $groups $prodKey (append (get $groups $prodKey | default list) $r) }}
+{{- $_ := set $epsOf $prodKey $prodEps }}
+{{- end }}
+{{- /* legacy: plugin only, no strip, path / */}}
+{{- range $v := $ing.subdomains }}
+{{- $chain := include "svc.chain" (dict "extra" (list) "plugin" $ing.gatewayPluginEnabled "pluginName" $ing.gatewayPluginName "pluginNs" $pluginNs "strip" false "rel" $rel) | fromJsonArray }}
+{{- $r := include "svc.route" (dict "match" (printf "Host(`%s.%s`) && PathPrefix(`/`)" $v $.Values.host) "mws" $chain "svcKind" false "rel" $rel "port" $port) }}
+{{- $_ := set $groups $prodKey (append (get $groups $prodKey | default list) $r) }}
+{{- $_ := set $epsOf $prodKey $prodEps }}
+{{- end }}
+{{- end }}
+
+{{- /* private: deny on web */}}
+{{- if not $ing.public }}
+{{- range $h := $hosts }}
+{{- $chain := list (dict "name" "deny-all" "namespace" "infra") }}
+{{- $r := include "svc.route" (dict "match" (printf "Host(`%s`) && PathPrefix(`%s`)" $h $ing.path) "priority" 2500 "mws" $chain "deny" true) }}
+{{- $_ := set $groups "web" (append (get $groups "web" | default list) $r) }}
+{{- $_ := set $epsOf "web" (list "web") }}
+{{- end }}
+{{- end }}
+
+{{- /* per-host routes: same path, standard chain */}}
+{{- range $x := $ing.routes }}
+{{- $name := default $ing.gatewayPluginName $x.gatewayPluginName }}
+{{- $chain := include "svc.chain" (dict "extra" ($x.middlewares | default list) "plugin" $pluginOn "pluginName" $name "pluginNs" $pluginNs "strip" $ing.stripPrefix "rel" $rel) | fromJsonArray }}
+{{- $r := include "svc.route" (dict "match" (printf "Host(`%s`) && PathPrefix(`%s`)" $x.host $ing.path) "priority" $x.priority "mws" $chain "svcKind" true "rel" $rel "port" $port) }}
+{{- $k := join "-" $x.entryPoints }}
+{{- $_ := set $groups $k (append (get $groups $k | default list) $r) }}
+{{- $_ := set $epsOf $k $x.entryPoints }}
+{{- end }}
+
+{{- /* exact path or prefix routes: no strip, plugin whatever the path */}}
+{{- range $x := $ing.extraRoutes }}
+{{- $name := default $ing.gatewayPluginName $x.gatewayPluginName }}
+{{- $chain := include "svc.chain" (dict "extra" ($x.middlewares | default list) "plugin" $ing.gatewayPluginEnabled "pluginName" $name "pluginNs" $pluginNs "strip" false "rel" $rel) | fromJsonArray }}
+{{- $fn := ternary "PathPrefix" "Path" (default false $x.prefix) }}
+{{- $k := join "-" $x.entryPoints }}
+{{- range $h := $x.hosts }}
+{{- range $p := $x.paths }}
+{{- $r := include "svc.route" (dict "match" (printf "Host(`%s`) && %s(`%s`)" $h $fn $p) "priority" $x.priority "mws" $chain "svcKind" true "rel" $rel "port" $port) }}
+{{- $_ := set $groups $k (append (get $groups $k | default list) $r) }}
+{{- $_ := set $epsOf $k $x.entryPoints }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{- range $k, $rs := $groups }}
+---
 apiVersion: traefik.io/v1alpha1
 kind: IngressRoute
 metadata:
-  name: {{ .Release.Name }}
+  name: {{ if eq $k $prodKey }}{{ $rel }}{{ else }}{{ $rel }}-{{ $k }}{{ end }}
 spec:
   entryPoints:
-    - web
+    {{- range index $epsOf $k }}
+    - {{ . }}
+    {{- end }}
   routes:
-    {{- if .Values.ingress.mainHostRecord }}
-    - match: Host(`{{ .Values.host }}`) && PathPrefix(`{{ .Values.ingress.path }}`)
-      kind: Rule
-      {{- if or .Values.ingress.stripPrefix .Values.ingress.gatewayPluginEnabled }}
-      middlewares:
-      {{- if .Values.ingress.gatewayPluginEnabled }}
-      - name: traefik-gateway-plugin
-        {{- if .Values.ingress.gatewayPluginNamespace }}
-        namespace: {{ .Values.ingress.gatewayPluginNamespace }}
-        {{- end }}
-      {{- end }}
-      {{- if .Values.ingress.stripPrefix }}
-      - name: {{ .Release.Name }}
-      {{- end }}
-      {{- end }}
-      services:
-        - kind: Service
-          name: {{ .Release.Name }}
-          port: {{ .Values.service.port }}
-    {{- end }}
-    {{- /* Additional application hosts (gateway-app-onboarding): same path, entrypoints
-         and middleware chain as the primary host, so one platform service serves
-         several applications; the gateway derives X-App-Id from the host. */}}
-    {{- range $h := .Values.ingress.extraHosts }}
-    - match: Host(`{{ $h }}`) && PathPrefix(`{{ $.Values.ingress.path }}`)
-      kind: Rule
-      {{- if or $.Values.ingress.stripPrefix $.Values.ingress.gatewayPluginEnabled }}
-      middlewares:
-      {{- if $.Values.ingress.gatewayPluginEnabled }}
-      - name: traefik-gateway-plugin
-        {{- if $.Values.ingress.gatewayPluginNamespace }}
-        namespace: {{ $.Values.ingress.gatewayPluginNamespace }}
-        {{- end }}
-      {{- end }}
-      {{- if $.Values.ingress.stripPrefix }}
-      - name: {{ $.Release.Name }}
-      {{- end }}
-      {{- end }}
-      services:
-        - kind: Service
-          name: {{ $.Release.Name }}
-          port: {{ $.Values.service.port }}
-    {{- end }}
-    {{- if .Values.ingress.subdomains }}
-    {{- $root := . }}
-    {{- range $v := .Values.ingress.subdomains }}
-    - match: Host(`{{ $v }}.{{ $root.Values.host }}`) && PathPrefix(`/`)
-      kind: Rule
-      {{- if $root.Values.ingress.gatewayPluginEnabled }}
-      middlewares:
-      - name: traefik-gateway-plugin
-        {{- if $root.Values.ingress.gatewayPluginNamespace }}
-        namespace: {{ $root.Values.ingress.gatewayPluginNamespace }}
-        {{- end }}
-      {{- end }}
-      services:
-        - name: {{ $root.Release.Name }}
-          port: {{ $root.Values.service.port }}
-    {{- end }}
-    {{- end }}
+{{- range $rs }}
+{{ . | indent 4 }}
+{{- end }}
+{{- end }}
 {{- if .Values.ingress.stripPrefix }}
 ---
 apiVersion: traefik.io/v1alpha1

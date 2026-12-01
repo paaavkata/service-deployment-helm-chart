@@ -1,0 +1,70 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "definitions": {
+    "entryPoints": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+    "middlewares": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name"],
+        "properties": {
+          "name": { "type": "string" },
+          "namespace": { "type": "string" }
+        }
+      }
+    }
+  },
+  "properties": {
+    "ingress": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "path": { "type": "string" },
+        "stripPrefix": { "type": "boolean" },
+        "mainHostRecord": { "type": "boolean" },
+        "gatewayPluginEnabled": { "type": "boolean" },
+        "gatewayPluginName": { "type": "string" },
+        "gatewayPluginNamespace": { "type": "string" },
+        "extraHosts": { "type": "array", "items": { "type": "string" } },
+        "entryPoints": { "$ref": "#/definitions/entryPoints" },
+        "public": { "type": "boolean" },
+        "subdomains": { "type": "array", "items": { "type": "string" } },
+        "routes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["host", "entryPoints"],
+            "properties": {
+              "host": { "type": "string" },
+              "entryPoints": { "$ref": "#/definitions/entryPoints" },
+              "priority": { "type": "integer" },
+              "middlewares": { "$ref": "#/definitions/middlewares" },
+              "gatewayPluginName": { "type": "string" }
+            }
+          }
+        },
+        "extraRoutes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["hosts", "paths", "entryPoints"],
+            "properties": {
+              "hosts": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+              "paths": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+              "prefix": { "type": "boolean" },
+              "entryPoints": { "$ref": "#/definitions/entryPoints" },
+              "priority": { "type": "integer" },
+              "middlewares": { "$ref": "#/definitions/middlewares" },
+              "gatewayPluginName": { "type": "string" }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,7 @@
+host: dev.file-convert.online
+ingress:
+  path: /
+  stripPrefix: false
+  mainHostRecord: false
+  subdomains:
+    - admin

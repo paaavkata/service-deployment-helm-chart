@@ -61,12 +61,28 @@ ingress:
   path: /api/example
   stripPrefix: true
   mainHostRecord: true
+  # Effective only when `path` starts with /api/ (routes and the primary and
+  # extra hosts); extraRoutes use it whatever the path.
   gatewayPluginEnabled: false
-  # Namespace of the traefik-gateway-plugin Middleware CRD (empty = same namespace).
+  # Name of the gateway plugin Middleware; a route may override it.
+  gatewayPluginName: traefik-gateway-plugin
+  # Namespace of that Middleware ("" = platform-<environment>).
   gatewayPluginNamespace: ""
   # Additional application hosts served at the same `path` with the same middleware
   # chain (e.g. [scantinel.ai] on a platform service). Empty = primary host only.
   extraHosts: []
+  # Entry points of the product-host routes (host, extraHosts, subdomains).
+  entryPoints: [web]
+  # false: product hosts drop `web` and get a `web` deny route (403, priority 2500).
+  public: true
+  # Per-host routes on `path` with the standard chain:
+  # [{host, entryPoints, priority, middlewares: [{name, namespace}], gatewayPluginName}]
+  routes: []
+  # Exact-path (or prefix) routes, no strip, plugin when gatewayPluginEnabled:
+  # [{hosts, paths, prefix, entryPoints, priority, middlewares, gatewayPluginName}]
+  extraRoutes: []
+  # Legacy, one route per <entry>.<host> at `/`; removed in 1.9.0.
+  subdomains: []
 
 # --- probes (default ON — go-server serves these on the metrics port) ---
 probes:

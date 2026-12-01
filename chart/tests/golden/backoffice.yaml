@@ -1,0 +1,15 @@
+---
+# Source: service-deployment-helm-chart/templates/ingress.yaml
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: t
+spec:
+  entryPoints:
+    - web
+  routes:
+    - match: Host(`admin.dev.file-convert.online`) && PathPrefix(`/`)
+      kind: Rule
+      services:
+        - name: t
+          port: 80

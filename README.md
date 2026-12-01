@@ -5,8 +5,8 @@ alias `parent` and sets values under `parent:` in its `helm/values.yaml`; the Ar
 `infra/infra-gitops/bootstrap/applications/services/` overrides per environment in `valuesObject`.
 Published by `infra/infra-gitops/argo-workflows/ci/chart-ci.yaml` from `main`; do not push by hand.
 
-**Current chart version: 1.7.2** (`chart/Chart.yaml`). Every service chart should pin the parent
-at 1.7.2 in its `helm/Chart.yaml` (the pin sweep of platform-architecture-improvements-8).
+**Current chart version: 1.8.0** (`chart/Chart.yaml`). Every service chart should pin the parent
+at 1.8.0 in its `helm/Chart.yaml` (the pin sweep of platform-architecture-improvements-8).
 
 ## Environment variables
 
@@ -66,9 +66,15 @@ Defaults are in `chart/values.yaml`. One line per key, from the template that re
 | `ingress.path` | `/api/example` | `PathPrefix` of the route and `SWAGGER_BASE_PATH` |
 | `ingress.stripPrefix` | `true` | renders a StripPrefix Middleware for `ingress.path` and adds it to the route |
 | `ingress.mainHostRecord` | `true` | renders the route on `host`; `false` leaves only `extraHosts` |
-| `ingress.gatewayPluginEnabled` | `false` | adds the `traefik-gateway-plugin` Middleware (authentication and authorization) to every route |
-| `ingress.gatewayPluginNamespace` | `""` | namespace of that Middleware (route namespace when empty) |
+| `ingress.gatewayPluginEnabled` | `false` | adds the gateway plugin Middleware (authentication and authorization) to the routes of `host`, `extraHosts` and `routes` when `path` starts with `/api/`, and to every `extraRoutes` entry |
+| `ingress.gatewayPluginName` | `traefik-gateway-plugin` | name of that Middleware; `routes` and `extraRoutes` entries may override it |
+| `ingress.gatewayPluginNamespace` | `""` | namespace of that Middleware (`platform-<environment>` when empty) |
 | `ingress.extraHosts` | `[]` | see 1.6.0 below |
+| `ingress.entryPoints` | `[web]` | entry points of the product-host routes (`host`, `extraHosts`, `subdomains`) |
+| `ingress.public` | `true` | `false`: product hosts drop `web` and get a `web` deny route (priority 2500, `infra/deny-all`, `noop@internal`) per host |
+| `ingress.routes` | `[]` | `[{host, entryPoints, priority, middlewares: [{name, namespace}], gatewayPluginName}]`: `path` on one more host each, chain `middlewares`, plugin, strip; `host` and `entryPoints` required |
+| `ingress.extraRoutes` | `[]` | `[{hosts, paths, prefix, entryPoints, priority, middlewares, gatewayPluginName}]`: `Path()` per path (`PathPrefix()` with `prefix: true`), never stripped, plugin when `gatewayPluginEnabled`; `hosts`, `paths`, `entryPoints` required |
+| `ingress.subdomains` | `[]` | legacy, one route per `<entry>.<host>` at `/`; removed in 1.9.0 |
 | `probes.*` | enabled, port `metrics`, `/startupz` `/livez` `/readyz` | startup, liveness and readiness probes (see 1.3.0) |
 | `terminationGracePeriodSeconds` | `30` | pod grace period |
 | `lifecycle.preStopMode` | `none` | `nativeSleep` renders a binary-free `sleep` preStop (Kubernetes 1.30 or later) |
@@ -86,8 +92,27 @@ Defaults are in `chart/values.yaml`. One line per key, from the template that re
 | `appId` | `""` | `app_id` label on the pod and Service for platform attribution; release name when empty |
 
 Keys read by the templates but not declared in `values.yaml`: `volumes` and `volumeMounts`
-(appended to the pod volumes and container mounts) and `ingress.subdomains` (one extra route per
-entry on `<entry>.<host>`, path `/`).
+(appended to the pod volumes and container mounts) (`ingress.subdomains` is now declared, see the table).
+
+## Version 1.8.0 - ingress standard
+
+New `ingress` keys: `entryPoints`, `public`, `routes`, `extraRoutes`, `gatewayPluginName`,
+`subdomains` (declared). Routes are grouped per entry point set: the group of the product-host
+entry points keeps the IngressRoute name `<release>`, any other group is named
+`<release>-<entryPoints joined by "-">`. Chain order on every route: extra middlewares, gateway
+plugin, strip prefix. The strip Middleware renders whenever `ingress.enabled` and `stripPrefix`,
+and no IngressRoute renders when it would hold no route.
+
+`values.schema.json` rejects unknown `ingress` keys and route fields (for example `ingress.host`);
+helm validates a dependency's values against it, so a service setting `parent.ingress.host`
+fails to render. Keys outside `ingress` are not checked.
+
+Compatibility: with unchanged values the rendered IngressRoute and Middleware objects equal 1.7.2
+(`chart/tests/golden/`, checked by `chart/tests/ingress-cases.sh`), with two differences: the
+gateway plugin reference carries an explicit `namespace: platform-<environment>` when
+`gatewayPluginNamespace` is empty (the Middleware the route already resolved), and the plugin is no
+longer applied to `host`, `extraHosts` and `routes` entries when `path` does not start with `/api/`.
+Chart 1.9.0 removes `subdomains` and defaults `entryPoints` to `[web, websecure]` in dev.
 
 ## Version 1.7.2 — env list entry superseded by `secretEnv`
 

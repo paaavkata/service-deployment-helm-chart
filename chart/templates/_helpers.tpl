@@ -66,3 +66,46 @@ other environments; a literal string renders as given; "" renders nothing.
 {{- if has .Values.environment (list "prod" "dev") -}}services-{{ .Values.environment }}{{- end -}}
 {{- else -}}{{ $p }}{{- end -}}
 {{- end -}}
+
+{{/*
+svc.chain: JSON list of {name, namespace} middleware refs for one route, in the
+fixed order extra middlewares, gateway plugin, strip prefix.
+ctx: extra (list of {name, namespace}), plugin (bool), pluginName, pluginNs, strip (bool), rel.
+*/}}
+{{- define "svc.chain" -}}
+{{- $l := list }}
+{{- range .extra }}{{- $l = append $l (dict "name" .name "namespace" (default "" .namespace)) }}{{- end }}
+{{- if .plugin }}{{- $l = append $l (dict "name" .pluginName "namespace" .pluginNs) }}{{- end }}
+{{- if .strip }}{{- $l = append $l (dict "name" .rel "namespace" "") }}{{- end }}
+{{- toJson $l -}}
+{{- end }}
+
+{{/*
+svc.route: one IngressRoute route entry at indent 0 (callers indent it).
+ctx: match, priority (0 = none), mws (list), svcKind (bool), deny (bool), rel, port.
+*/}}
+{{- define "svc.route" -}}
+- match: {{ .match }}
+  kind: Rule
+  {{- if .priority }}
+  priority: {{ .priority }}
+  {{- end }}
+  {{- if .mws }}
+  middlewares:
+  {{- range .mws }}
+  - name: {{ .name }}
+    {{- if .namespace }}
+    namespace: {{ .namespace }}
+    {{- end }}
+  {{- end }}
+  {{- end }}
+  services:
+  {{- if .deny }}
+    - name: noop@internal
+      kind: TraefikService
+  {{- else }}
+    - {{ if .svcKind }}kind: Service
+      {{ end }}name: {{ .rel }}
+      port: {{ .port }}
+  {{- end }}
+{{- end }}
