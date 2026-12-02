@@ -94,6 +94,17 @@ Defaults are in `chart/values.yaml`. One line per key, from the template that re
 Keys read by the templates but not declared in `values.yaml`: `volumes` and `volumeMounts`
 (appended to the pod volumes and container mounts) (`ingress.subdomains` is now declared, see the table).
 
+## Where a service's routes are set
+
+Routes exist only as chart values; there is no hand-written IngressRoute or strip Middleware per
+service in `infra/infra-gitops` (its `infra/traefik/` holds only global guards and redirects).
+Service repo `helm/values.yaml`: `ingress.{enabled,path,stripPrefix,mainHostRecord,public,gatewayPluginEnabled}`.
+Application `valuesObject.parent` (`infra/infra-gitops/bootstrap/applications/services/<svc>-<env>.yaml`):
+`ingress.extraHosts` (more application hosts), `ingress.routes` (the same `path` on another host,
+for example an admin host), `ingress.extraRoutes` (extra paths such as SEO documents) and, in dev
+only, `ingress.entryPoints: [web, websecure]`. Layering table and conformance check:
+`infra/infra-gitops/README.md` "Chart values".
+
 ## Version 1.8.0 - ingress standard
 
 New `ingress` keys: `entryPoints`, `public`, `routes`, `extraRoutes`, `gatewayPluginName`,
