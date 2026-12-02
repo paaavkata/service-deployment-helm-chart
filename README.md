@@ -122,7 +122,7 @@ secret ref that moved from the list to `secretEnv` never renders twice.
 ## Version 1.7.1 — `secretEnv` optional
 
 A `secretEnv` entry may set `optional: true` (renders `secretKeyRef.optional`), so the optional
-per-service credentials (`NATS_PASSWORD`, `INTERNAL_TOKEN*`, `GATEWAY_IDENTITY_KEYS*`) move to the
+per-service credentials (`NATS_PASSWORD`, `GATEWAY_IDENTITY_KEYS*`; `INTERNAL_TOKEN*` of the retired caller-class gate, still set by services that use the outbound bridge) move to the
 map too and no Application needs a list override for them.
 
 ## Version 1.7.0 — `env` / `secretEnv` maps, `image.digest`
