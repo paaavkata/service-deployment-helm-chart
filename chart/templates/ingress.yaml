@@ -10,7 +10,7 @@
 {{- $port := .Values.service.port }}
 {{- $pluginNs := default (printf "platform-%s" .Values.environment) $ing.gatewayPluginNamespace }}
 {{- $pluginOn := and $ing.gatewayPluginEnabled (hasPrefix "/api/" $ing.path) }}
-{{- $prodEps := $ing.entryPoints }}
+{{- $prodEps := $ing.entryPoints | default (ternary (list "web" "websecure") (list "web") (eq .Values.environment "dev")) }}
 {{- if not $ing.public }}{{- $prodEps = without $prodEps "web" }}{{- end }}
 {{- $prodKey := join "-" $prodEps }}
 {{- $groups := dict }}
@@ -24,13 +24,6 @@
 {{- range $h := $hosts }}
 {{- $chain := include "svc.chain" (dict "extra" (list) "plugin" $pluginOn "pluginName" $ing.gatewayPluginName "pluginNs" $pluginNs "strip" $ing.stripPrefix "rel" $rel) | fromJsonArray }}
 {{- $r := include "svc.route" (dict "match" (printf "Host(`%s`) && PathPrefix(`%s`)" $h $ing.path) "mws" $chain "svcKind" true "rel" $rel "port" $port) }}
-{{- $_ := set $groups $prodKey (append (get $groups $prodKey | default list) $r) }}
-{{- $_ := set $epsOf $prodKey $prodEps }}
-{{- end }}
-{{- /* legacy: plugin only, no strip, path / */}}
-{{- range $v := $ing.subdomains }}
-{{- $chain := include "svc.chain" (dict "extra" (list) "plugin" $ing.gatewayPluginEnabled "pluginName" $ing.gatewayPluginName "pluginNs" $pluginNs "strip" false "rel" $rel) | fromJsonArray }}
-{{- $r := include "svc.route" (dict "match" (printf "Host(`%s.%s`) && PathPrefix(`/`)" $v $.Values.host) "mws" $chain "svcKind" false "rel" $rel "port" $port) }}
 {{- $_ := set $groups $prodKey (append (get $groups $prodKey | default list) $r) }}
 {{- $_ := set $epsOf $prodKey $prodEps }}
 {{- end }}

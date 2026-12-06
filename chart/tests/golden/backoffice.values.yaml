@@ -3,5 +3,6 @@ ingress:
   path: /
   stripPrefix: false
   mainHostRecord: false
-  subdomains:
-    - admin
+  routes:
+    - host: admin.dev.file-convert.online
+      entryPoints: [websecure]

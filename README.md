@@ -5,8 +5,9 @@ alias `parent` and sets values under `parent:` in its `helm/values.yaml`; the Ar
 `infra/infra-gitops/bootstrap/applications/services/` overrides per environment in `valuesObject`.
 Published by `infra/infra-gitops/argo-workflows/ci/chart-ci.yaml` from `main`; do not push by hand.
 
-**Current chart version: 1.8.0** (`chart/Chart.yaml`). Every service chart should pin the parent
-at 1.8.0 in its `helm/Chart.yaml` (the pin sweep of platform-architecture-improvements-8).
+**Current chart version: 1.9.0** (`chart/Chart.yaml`). Service charts pin the parent in their
+`helm/Chart.yaml`; the move from 1.8.0 to 1.9.0 is task 7.2 of OpenSpec change
+`chart-ingress-standard`.
 
 ## Environment variables
 
@@ -70,11 +71,10 @@ Defaults are in `chart/values.yaml`. One line per key, from the template that re
 | `ingress.gatewayPluginName` | `traefik-gateway-plugin` | name of that Middleware; `routes` and `extraRoutes` entries may override it |
 | `ingress.gatewayPluginNamespace` | `""` | namespace of that Middleware (`platform-<environment>` when empty) |
 | `ingress.extraHosts` | `[]` | see 1.6.0 below |
-| `ingress.entryPoints` | `[web]` | entry points of the product-host routes (`host`, `extraHosts`, `subdomains`) |
+| `ingress.entryPoints` | not set | entry points of the product-host routes (`host`, `extraHosts`); when unset `[web, websecure]` for `environment: dev`, `[web]` otherwise |
 | `ingress.public` | `true` | `false`: product hosts drop `web` and get a `web` deny route (priority 2500, `infra/deny-all`, `noop@internal`) per host |
 | `ingress.routes` | `[]` | `[{host, entryPoints, priority, middlewares: [{name, namespace}], gatewayPluginName}]`: `path` on one more host each, chain `middlewares`, plugin, strip; `host` and `entryPoints` required |
 | `ingress.extraRoutes` | `[]` | `[{hosts, paths, prefix, entryPoints, priority, middlewares, gatewayPluginName}]`: `Path()` per path (`PathPrefix()` with `prefix: true`), never stripped, plugin when `gatewayPluginEnabled`; `hosts`, `paths`, `entryPoints` required |
-| `ingress.subdomains` | `[]` | legacy, one route per `<entry>.<host>` at `/`; removed in 1.9.0 |
 | `probes.*` | enabled, port `metrics`, `/startupz` `/livez` `/readyz` | startup, liveness and readiness probes (see 1.3.0) |
 | `terminationGracePeriodSeconds` | `30` | pod grace period |
 | `lifecycle.preStopMode` | `none` | `nativeSleep` renders a binary-free `sleep` preStop (Kubernetes 1.30 or later) |
@@ -92,7 +92,7 @@ Defaults are in `chart/values.yaml`. One line per key, from the template that re
 | `appId` | `""` | `app_id` label on the pod and Service for platform attribution; release name when empty |
 
 Keys read by the templates but not declared in `values.yaml`: `volumes` and `volumeMounts`
-(appended to the pod volumes and container mounts) (`ingress.subdomains` is now declared, see the table).
+(appended to the pod volumes and container mounts).
 
 ## Where a service's routes are set
 
@@ -101,9 +101,24 @@ service in `infra/infra-gitops` (its `infra/traefik/` holds only global guards a
 Service repo `helm/values.yaml`: `ingress.{enabled,path,stripPrefix,mainHostRecord,public,gatewayPluginEnabled}`.
 Application `valuesObject.parent` (`infra/infra-gitops/bootstrap/applications/services/<svc>-<env>.yaml`):
 `ingress.extraHosts` (more application hosts), `ingress.routes` (the same `path` on another host,
-for example an admin host), `ingress.extraRoutes` (extra paths such as SEO documents) and, in dev
-only, `ingress.entryPoints: [web, websecure]`. Layering table and conformance check:
+for example an admin host) and `ingress.extraRoutes` (extra paths such as SEO documents). On chart
+1.8.0 a dev Application also sets `ingress.entryPoints: [web, websecure]`; on 1.9.0 that is the dev
+default and the key is dropped from the Applications. Layering table and conformance check:
 `infra/infra-gitops/README.md` "Chart values".
+
+## Version 1.9.0 - entry point default by environment
+
+`ingress.entryPoints` has no value in `values.yaml`. When a values layer does not set it, the
+product-host routes use `[web, websecure]` for `environment: dev` and `[web]` for any other
+environment; an explicit list still wins. `ingress.subdomains` is removed from values, schema and
+template; the schema now rejects it, so a service still setting it fails to render (move such a
+host to `ingress.routes`).
+
+Compatibility: a dev release that set `ingress.entryPoints: [web, websecure]` on 1.8.0 renders the
+same objects on 1.9.0 with or without the key, and a prod release with the 1.8.0 default `[web]`
+renders the same objects. The golden files in `chart/tests/golden/` are 1.9.0 renders; the
+backoffice case serves its admin host through `routes` instead of `subdomains`.
+`chart/tests/ingress-cases.sh` checks the default per environment and the schema rejection.
 
 ## Version 1.8.0 - ingress standard
 

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Ingress checks for 1.8.0 (spec service-ingress-routing):
-#   1. golden: five 1.7.2 renders (tests/golden) are unchanged, except the explicit plugin namespace
+# Ingress checks (spec service-ingress-routing):
+#   1. golden: five representative renders (tests/golden, regenerated for 1.9.0) are unchanged;
+#      default entry points: [web, websecure] in dev, [web] otherwise
 #   2. entry points per host, chain order, public:false deny route, plugin off for `/`,
 #      strip Middleware with only `routes`, extraRoutes without strip, Path and PathPrefix forms
 #   3. schema rejects unknown ingress keys
@@ -15,12 +16,17 @@ is()  { # name want got
   if [[ "$3" == "$2" ]]; then ok "$1"; else bad "$1: want [$2] got [$3]"; fi
 }
 render() { helm template t . -s templates/ingress.yaml "$@"; }
-norm() { sed '/^ *namespace: /d'; }
 
 for c in gatewayed extrahosts private next backoffice; do
-  if diff <(norm < "tests/golden/$c.yaml") <(render -f "tests/golden/$c.values.yaml" | norm) >/dev/null; then
+  if diff "tests/golden/$c.yaml" <(render -f "tests/golden/$c.values.yaml") >/dev/null; then
     ok "golden $c"; else bad "golden $c differs"; fi
 done
+
+# default entry points follow environment; an explicit value wins
+eps() { yq -N -r 'select(.kind=="IngressRoute" and .metadata.name=="t") | .spec.entryPoints | join(" ")'; }
+is "default entry points dev"           "web websecure" "$(render | eps)"
+is "default entry points prod"          web "$(render --set environment=prod | eps)"
+is "explicit entry points win"          web "$(render --set 'ingress.entryPoints={web}' | eps)"
 
 # entry points: product hosts follow ingress.entryPoints; routes carry their own
 cat > "$tmp/v.yaml" <<'Y'
@@ -97,6 +103,7 @@ host: dev.file-convert.online
 ingress:
   path: /api/cms
   gatewayPluginEnabled: true
+  entryPoints: [web]
   extraRoutes:
     - hosts: [file-convert.online]
       paths: [/llms.txt, /feed.xml]
@@ -118,6 +125,8 @@ is "extraRoutes plugin on for path /"   "traefik-gateway-plugin" "$(yq -N -r 'se
 # schema
 err=$(render --set ingress.host=x 2>&1 || true)
 if grep -q 'Additional property host is not allowed' <<<"$err"; then ok "schema rejects ingress.host"; else bad "schema accepts ingress.host"; fi
+err=$(render --set 'ingress.subdomains={admin}' 2>&1 || true)
+if grep -q 'Additional property subdomains is not allowed' <<<"$err"; then ok "schema rejects ingress.subdomains"; else bad "schema accepts ingress.subdomains"; fi
 err=$(render --set 'ingress.routes[0].host=h' 2>&1 || true)
 if grep -q 'entryPoints' <<<"$err"; then ok "schema requires route entryPoints"; else bad "schema: route without entryPoints accepted"; fi
 exit $fail

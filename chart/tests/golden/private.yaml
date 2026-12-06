@@ -7,6 +7,7 @@ metadata:
 spec:
   entryPoints:
     - web
+    - websecure
   routes:
     - match: Host(`dev.file-convert.online`) && PathPrefix(`/api/cms`)
       kind: Rule

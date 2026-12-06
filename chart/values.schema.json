@@ -31,7 +31,6 @@
         "extraHosts": { "type": "array", "items": { "type": "string" } },
         "entryPoints": { "$ref": "#/definitions/entryPoints" },
         "public": { "type": "boolean" },
-        "subdomains": { "type": "array", "items": { "type": "string" } },
         "routes": {
           "type": "array",
           "items": {

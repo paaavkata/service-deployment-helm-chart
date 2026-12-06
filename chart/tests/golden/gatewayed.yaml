@@ -7,11 +7,13 @@ metadata:
 spec:
   entryPoints:
     - web
+    - websecure
   routes:
     - match: Host(`dev.file-convert.online`) && PathPrefix(`/api/usage`)
       kind: Rule
       middlewares:
       - name: traefik-gateway-plugin
+        namespace: platform-dev
       - name: t
       services:
         - kind: Service
