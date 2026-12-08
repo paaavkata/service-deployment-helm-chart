@@ -104,7 +104,8 @@ Application `valuesObject.parent` (`infra/infra-gitops/bootstrap/applications/se
 for example an admin host) and `ingress.extraRoutes` (extra paths such as SEO documents). On chart
 1.8.0 a dev Application also sets `ingress.entryPoints: [web, websecure]`; on 1.9.0 that is the dev
 default and the key is dropped from the Applications. Layering table and conformance check:
-`infra/infra-gitops/README.md` "Chart values".
+`infra/infra-gitops/README.md` "Chart values". Since 2026-12-08 the conformance check fails the CI
+run on a finding; an env key equal in dev and prod belongs in the service repo `helm/values.yaml`.
 
 ## Version 1.9.0 - entry point default by environment
 
